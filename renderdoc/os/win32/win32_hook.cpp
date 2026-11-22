@@ -1,4 +1,4 @@
-﻿/******************************************************************************
+/******************************************************************************
  * The MIT License (MIT)
  *
  * Copyright (c) 2015-2026 Baldur Karlsson
@@ -44,7 +44,11 @@
 
 // Macro to control which hook method to use
 // Define USE_MINHOOK to use MinHook instead of IAT patching
-#ifdef USE_MINHOOK
+//
+// Hardened builds never use MinHook: it writes jmp stubs into the .text of
+// system DLLs (dxgi, d3d11, kernel32), which every code-integrity check in a
+// kernel anti-cheat compares against the on-disk image.
+#if defined(USE_MINHOOK) && !defined(RDOC_AC_HARDENED)
 #define USE_MINHOOK_IMPL 1
 #else
 #define USE_MINHOOK_IMPL 0

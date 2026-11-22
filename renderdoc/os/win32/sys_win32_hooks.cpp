@@ -83,6 +83,14 @@ public:
   {
     RDCLOG("Registering Win32 system hooks");
 
+#if RD_AC_PROFILE
+    // Hardened build: leave the host's import tables alone. hookIntoChildren is
+    // off in this profile, so these hooks could never do anything except leave a
+    // permanent edit in every loaded module's IAT - exactly what a code-integrity
+    // scan is looking for.
+    return;
+#endif
+
     // register libraries that we care about. We don't need a callback when they are loaded
     LibraryHooks::RegisterLibraryHook("kernel32.dll", NULL);
     LibraryHooks::RegisterLibraryHook("advapi32.dll", NULL);

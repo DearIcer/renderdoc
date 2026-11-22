@@ -34,6 +34,7 @@
 #include <set>
 #include "api/app/renderdoc_app.h"
 #include "api/replay/data_types.h"
+#include "common/brand.h"
 #include "common/common.h"
 #include "common/formatting.h"
 #include "os/os_specific.h"
@@ -355,8 +356,12 @@ void GetDefaultFiles(const rdcstr &logBaseName, rdcstr &capture_filename, rdcstr
 
   wchar_t *filename_start = temp_filename + wcslen(temp_filename);
 
-  wsprintf(filename_start, L"RenderDoc\\%ls_%04d.%02d.%02d_%02d.%02d.rdc", mod, 1900 + now.tm_year,
-           now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min);
+  // %TEMP%\<brand> - follows /p:RD_BRAND, so a stray directory on disk does not
+  // name the tool (the default folder used to be a dead giveaway).
+  const rdcwstr brandDir = StringFormat::UTF82Wide(RD_BRAND_DIR);
+
+  wsprintf(filename_start, L"%ls\\%ls_%04d.%02d.%02d_%02d.%02d.rdc", brandDir.c_str(), mod,
+           1900 + now.tm_year, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min);
 
   capture_filename = StringFormat::Wide2UTF8(temp_filename);
 
@@ -364,8 +369,9 @@ void GetDefaultFiles(const rdcstr &logBaseName, rdcstr &capture_filename, rdcstr
 
   rdcwstr wbase = StringFormat::UTF82Wide(logBaseName);
 
-  wsprintf(filename_start, L"RenderDoc\\%ls_%04d.%02d.%02d_%02d.%02d.%02d.log", wbase.c_str(),
-           1900 + now.tm_year, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
+  wsprintf(filename_start, L"%ls\\%ls_%04d.%02d.%02d_%02d.%02d.%02d.log", brandDir.c_str(),
+           wbase.c_str(), 1900 + now.tm_year, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min,
+           now.tm_sec);
 
   logging_filename = StringFormat::Wide2UTF8(temp_filename);
 }

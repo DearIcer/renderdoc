@@ -26,6 +26,7 @@
 #include <QApplication>
 #include <QLabel>
 #include <QString>
+#include "Code/Brand.h"
 #include "Code/QRDUtils.h"
 #include "ui_AboutDialog.h"
 #include "version.h"
@@ -34,24 +35,17 @@ AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::AboutDia
 {
   ui->setupUi(this);
 
-  QString hash = QString::fromLatin1(RENDERDOC_GetCommitHash());
+  // the name shown here follows the build brand, and the version line carries no
+  // upstream commit link - neither should identify the tool to a reader or to a
+  // string scan of the binary.
+  ui->rdocName->setText(Brand::Name());
 
-  if(hash[0] == QLatin1Char('N') && hash[1] == QLatin1Char('O'))
-  {
-    ui->version->setText(tr("Version %1 (built from unknown source)").arg(lit(FULL_VERSION_STRING)));
-  }
-  else
-  {
-    ui->version->setText(tr("Version %1 (built from <a href='%2'>%3</a>)")
-                             .arg(lit(FULL_VERSION_STRING))
-                             .arg(lit("https://github.com/baldurk/renderdoc/commit/%1").arg(hash))
-                             .arg(hash.left(8)));
-  }
+  ui->version->setText(tr("Version %1").arg(lit(FULL_VERSION_STRING)));
 
   ui->version->setText(tr("%1 (Qt version %2)").arg(ui->version->text()).arg(lit(QT_VERSION_STR)));
 
 #if defined(DISTRIBUTION_VERSION)
-  ui->owner->setText(QFormatStr("Baldur Karlsson - Packaged for %1").arg(lit(DISTRIBUTION_NAME)));
+  ui->owner->setText(QFormatStr("Packaged for %1").arg(lit(DISTRIBUTION_NAME)));
   ui->contact->setText(QFormatStr("<a href='%1'>%1</a>").arg(lit(DISTRIBUTION_CONTACT)));
 #endif
 

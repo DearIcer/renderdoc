@@ -32,6 +32,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QString>
+#include "Code/Brand.h"
 #include "Code/QRDUtils.h"
 #include "ui_UpdateDialog.h"
 #include "version.h"
@@ -168,10 +169,18 @@ void UpdateDialog::on_update_clicked()
     if(running > 0)
     {
       RDDialog::critical(
-          this, tr("GraphHelper in use"),
-          tr("GraphHelper is currently capturing, cannot update until the program%1 closed:\n\n")
+          this, tr("%1 in use").arg(Brand::Name()),
+          tr("%1 is currently capturing, cannot update until the program%2 closed:\n\n")
+                  .arg(Brand::Name())
                   .arg(running > 1 ? lit("s are") : lit(" is")) +
               runningPrograms);
+      return;
+    }
+
+    if(!Brand::AllowNetwork())
+    {
+      RDDialog::critical(this, tr("Downloads disabled"),
+                         tr("This build does not download updates."));
       return;
     }
 

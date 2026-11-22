@@ -1,12 +1,12 @@
-﻿<#
+<#
   Deploy RenderDoc proxy DLL(s) into the Genshin Impact game directory.
 
   This is a 3DMigoto-style local proxy injection:
-    - d3d11.dll proxy  -> loads rdhelper.dll and lets RenderDoc wrap D3D11.
-    - dxgi.dll proxy   -> loads rdhelper.dll and lets RenderDoc hook DXGI.
+    - d3d11.dll proxy  -> loads <Brand>.dll and lets the capture DLL wrap D3D11.
+    - dxgi.dll proxy   -> loads <Brand>.dll and lets the capture DLL hook DXGI.
 
-  The script writes renderdoc_proxy_rdoc_path.txt next to the proxy so the
-  proxy can locate rdhelper.dll without copying RenderDoc's runtime into the
+  The script writes <Brand>_proxy_rdoc_path.txt next to the proxy so the
+  proxy can locate <Brand>.dll without copying the capture runtime into the
   game directory.
 
   By default this only previews what would happen. Pass -Apply to make changes.
@@ -17,6 +17,9 @@ param(
   [string]$Proxy = 'both',
   [ValidateSet('Development','Release')]
   [string]$Configuration = 'Release',
+  # must match /p:RD_BRAND=... used to build the proxies: the proxy loads
+  # "<Brand>.dll" and reads "<Brand>_proxy_rdoc_path.txt" from its own directory
+  [string]$Brand = 'rdhelper',
   [switch]$Apply
 )
 
@@ -56,9 +59,9 @@ if(-not $gameDir) {
   throw 'Could not find Genshin Impact. Pass -GameDir explicitly.'
 }
 
-$rdhelper = Join-Path $buildDir 'rdhelper.dll'
+$rdhelper = Join-Path $buildDir ($Brand + '.dll')
 if(-not (Test-Path $rdhelper)) {
-  throw "rdhelper.dll not found: $rdhelper"
+  throw "$($Brand).dll not found: $rdhelper"
 }
 
 Write-Host "Game directory : $gameDir"
@@ -80,7 +83,7 @@ foreach($t in $targets) {
   }
 }
 
-$configFile = Join-Path $gameDir 'renderdoc_proxy_rdoc_path.txt'
+$configFile = Join-Path $gameDir ($Brand + '_proxy_rdoc_path.txt')
 $configContent = (Resolve-Path $rdhelper).Path
 
 if(-not $Apply) {

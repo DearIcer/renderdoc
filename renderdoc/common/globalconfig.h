@@ -35,6 +35,22 @@
 #define DISABLED(opt) ((1 opt 1) == 0)
 
 /////////////////////////////////////////////////
+// Hardened profile
+//
+// RDOC_AC_HARDENED is set by util/ac_harden/ac_harden.props when the build is
+// configured with /p:RDOC_AC=1. In that profile nothing may leave a trace in
+// the host process:
+//   * no log file on disk, no OutputDebugString (both are visible to a
+//     ring0 anti-cheat and to any attached debugger)
+//   * no __FILE__ source paths compiled into the binary
+//   * no asserts that turn into int3 inside a protected process
+#if defined(RDOC_AC_HARDENED)
+#define RD_AC_PROFILE 1
+#else
+#define RD_AC_PROFILE 0
+#endif
+
+/////////////////////////////////////////////////
 // Build/machine configuration
 #if defined(__LP64__) || defined(_WIN64) || defined(__x86_64__) || defined(_M_X64) ||        \
     defined(__ia64) || defined(_M_IA64) || defined(__aarch64__) || defined(__powerpc64__) || \
@@ -162,14 +178,29 @@ enum
 // Debugging features configuration
 
 // remove all logging code
+//
+// NOTE: STRIP_LOG is left off even in the hardened profile. Several call sites
+// in this codebase use rdclog_direct()/RDCGETLOGFILE() directly rather than
+// through the macros, so stripping the declarations does not compile. The
+// artefacts are suppressed instead by OUTPUT_LOG_TO_DISK/DEBUG_OUT below, and
+// the leftover source-path strings are scrubbed from the binary by
+// util/ac_harden/scrub_strings.ps1.
 #define STRIP_LOG OPTION_OFF
 
 // remove all compile time asserts. Normally done even in release
 // but this would speed up compilation
+//
+// Left off in the hardened profile too: this toolset trips over the stripped
+// form in a couple of translation units, and compile-time asserts leave nothing
+// behind in the binary anyway.
 #define STRIP_COMPILE_ASSERTS OPTION_OFF
 
 // force asserts regardless of debug/release mode
+#if RD_AC_PROFILE
+#define FORCE_ASSERTS OPTION_OFF
+#else
 #define FORCE_ASSERTS OPTION_ON
+#endif
 
 // force debugbreaks regardless of debug/release mode
 #define FORCE_DEBUGBREAK OPTION_OFF
@@ -178,13 +209,21 @@ enum
 // Logging configuration
 
 // error logs trigger a breakpoint
+#if RD_AC_PROFILE
+#define DEBUGBREAK_ON_ERROR_LOG OPTION_OFF
+#else
 #define DEBUGBREAK_ON_ERROR_LOG OPTION_ON
+#endif
 
 // whether to include timestamp on log lines
 #define INCLUDE_TIMESTAMP_IN_LOG OPTION_ON
 
 // whether to include file and line on log lines
+#if RD_AC_PROFILE
+#define INCLUDE_LOCATION_IN_LOG OPTION_OFF
+#else
 #define INCLUDE_LOCATION_IN_LOG OPTION_ON
+#endif
 
 // logs go to stdout/stderr
 #if ENABLED(RDOC_WIN32)
@@ -200,10 +239,18 @@ enum
 #endif
 
 // logs go to debug output (visual studio output window)
+#if RD_AC_PROFILE
+#define OUTPUT_LOG_TO_DEBUG_OUT OPTION_OFF
+#else
 #define OUTPUT_LOG_TO_DEBUG_OUT OPTION_ON
+#endif
 
 // logs go to disk
+#if RD_AC_PROFILE
+#define OUTPUT_LOG_TO_DISK OPTION_OFF
+#else
 #define OUTPUT_LOG_TO_DISK OPTION_ON
+#endif
 
 // normally only in a debug build do we
 // include debug logs. This prints them all the time

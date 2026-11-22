@@ -49,8 +49,19 @@
 //
 // Once the report is sent, the database is reset and begins the next period.
 
-// this is the root switch that can turn off *all* analytics code globally
+// this is the root switch that can turn off *all* analytics code globally.
+//
+// Hardened/branded builds turn it off unconditionally: the monthly report is an
+// HTTPS POST to a well-known host, which is observable from outside the process
+// (DNS/SNI) and identifies the tool on its own. util/ac_harden/ac_harden.props
+// passes RD_BRAND_ALLOW_NET=0 for those builds.
+#ifndef RENDERDOC_ANALYTICS_ENABLE
+#if defined(RD_BRAND_ALLOW_NET) && (RD_BRAND_ALLOW_NET == 0)
+#define RENDERDOC_ANALYTICS_ENABLE 0
+#else
 #define RENDERDOC_ANALYTICS_ENABLE 1
+#endif
+#endif
 
 // we don't want any of this to be accessible to script, only code.
 #if !defined(SWIG) && !defined(SWIG_GENERATED)

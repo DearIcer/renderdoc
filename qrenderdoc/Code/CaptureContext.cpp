@@ -36,6 +36,7 @@
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QTimer>
+#include "Code/Brand.h"
 #include "Code/Resources.h"
 #include "Code/pyrenderdoc/PythonContext.h"
 #include "Widgets/AnnotationDisplay.h"
@@ -288,9 +289,11 @@ rdcstr CaptureContext::TempCaptureFilename(const rdcstr &appname)
   {
     dir = QDir(QDir::tempPath());
 
-    dir.mkdir(lit("RenderDoc"));
+    const QString brandFolder = Brand::Name();
 
-    dir = QDir(dir.absoluteFilePath(lit("RenderDoc")));
+    dir.mkdir(brandFolder);
+
+    dir = QDir(dir.absoluteFilePath(brandFolder));
   }
 
   return dir.absoluteFilePath(

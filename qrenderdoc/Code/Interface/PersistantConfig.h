@@ -156,7 +156,12 @@ private:
 DECLARE_REFLECTION_STRUCT(ShaderProcessingTool);
 
 #if !defined(SWIG)
-#define BUGREPORT_URL "https://renderdoc.org/bugreporter"
+// .invalid is a reserved TLD that never resolves, so this URL cannot leak the
+// tool identity over the network. Hardened builds never reach the upload path
+// anyway (see Brand::AllowNetwork in CrashDialog.cpp).
+#ifndef BUGREPORT_URL
+#define BUGREPORT_URL "https://invalid.invalid/bugreporter"
+#endif
 #endif
 
 DOCUMENT("Describes a submitted bug report.");

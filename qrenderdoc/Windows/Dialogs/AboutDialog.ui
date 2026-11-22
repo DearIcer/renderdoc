@@ -147,7 +147,7 @@
          </font>
         </property>
         <property name="text">
-         <string>RenderDoc</string>
+         <string>System Helper</string>
         </property>
        </widget>
       </item>
@@ -225,7 +225,7 @@
         </font>
        </property>
        <property name="text">
-        <string>Baldur Karlsson</string>
+        <string></string>
        </property>
       </widget>
      </item>
@@ -237,9 +237,7 @@
         </font>
        </property>
        <property name="text">
-        <string>&lt;a href='mailto:baldurk@baldurk.org'&gt;baldurk@baldurk.org&lt;/a&gt;
-&amp;bull;
-&lt;a href='https://renderdoc.org/'&gt;https://renderdoc.org&lt;/a&gt;</string>
+        <string></string>
        </property>
        <property name="textFormat">
         <enum>Qt::RichText</enum>
@@ -257,7 +255,7 @@
         </font>
        </property>
        <property name="text">
-        <string>Copyright &amp;copy; Baldur Karlsson 2026</string>
+        <string>MIT licensed</string>
        </property>
        <property name="textFormat">
         <enum>Qt::RichText</enum>

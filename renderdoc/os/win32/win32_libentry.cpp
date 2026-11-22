@@ -307,11 +307,24 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     if(Is3DMigotoInjection(hModule) && !Verify3DMigotoTarget(hModule))
       return FALSE;
 
-    //todo: ??????????????????
-    // HideDll DLL(hModule);
-    // DLL.RemoveLDR();
-    // DLL.RemoveMAP();
-    // DLL.RemovePEH();
+    // Hardened build: hide ourselves from the module list.
+    //
+    // If we were loaded by the loader (image-backed) the only useful action is
+    // to unlink the LDR entry - wiping headers there would break the loader's
+    // own bookkeeping and the exit path.
+    //
+    // If we were manual-mapped there is no LDR entry at all, so the action that
+    // matters is erasing the PE headers: a heap region that starts with 'MZ' and
+    // a section table is what a memory scan keys on.
+#if RD_AC_PROFILE
+    {
+      HideDll hider(hModule);
+
+      if(!hider.RemoveLDR())
+        hider.RemovePEH();
+    }
+#endif
+
     BOOL ret = add_hooks();
 
     SetLastError(0);

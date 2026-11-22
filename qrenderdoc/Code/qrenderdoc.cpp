@@ -31,6 +31,7 @@
 #include <QRegularExpressionMatch>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include "Code/Brand.h"
 #include "Code/CaptureContext.h"
 #include "Code/QRDUtils.h"
 #include "Code/Resources.h"
@@ -323,6 +324,11 @@ int main(int argc, char *argv[])
 #endif
 
   QApplication application(argc, argv);
+
+  // Set the identity before anything reads QStandardPaths or QSettings: Qt
+  // derives the application name from argv[0], and the %APPDATA% directory, the
+  // settings keys and the window titles are all built from it.
+  Brand::ApplyIdentity();
 
   QCommandLineParser parser;
   parser.setApplicationDescription(tr("Qt UI for GraphHelper"));

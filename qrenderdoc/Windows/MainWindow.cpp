@@ -37,6 +37,7 @@
 #include <QShortcut>
 #include <QToolButton>
 #include <QToolTip>
+#include "Code/Brand.h"
 #include "Code/QRDUtils.h"
 #include "Code/Resources.h"
 #include "Widgets/Extended/RDLabel.h"
@@ -116,8 +117,10 @@ MainWindow::MainWindow(ICaptureContext &ctx) : QMainWindow(NULL), ui(new Ui::Mai
   setProperty("ICaptureContext", QVariant::fromValue((void *)&ctx));
 
 #if defined(Q_OS_WIN32)
-  // remove inject menu item when it's not enabled in the settings
-  if(!ctx.Config().AllowProcessInject)
+  // remove inject menu item when it's not enabled in the settings, and always in
+  // hardened builds: the GUI's own injection path uses CreateRemoteThread which
+  // is the loudest possible thing to do inside a protected process.
+  if(!ctx.Config().AllowProcessInject || !Brand::AllowGuiInject())
     ui->menu_File->removeAction(ui->action_Inject_into_Process);
 #else
   // process injection is not supported on non-Windows, so remove the menu item rather than disable
@@ -1212,7 +1215,7 @@ void MainWindow::SetTitle(const QString &filename)
   if(m_Ctx.Replay().CurrentRemote().IsValid())
     prefix += tr("Remote: %1 - ").arg(m_Ctx.Replay().CurrentRemote().Name());
 
-  QString text = prefix + lit("GraphHelper ");
+  QString text = prefix + Brand::Name() + lit(" ");
 
   if(RENDERDOC_STABLE_BUILD)
     text += lit(FULL_VERSION_STRING);

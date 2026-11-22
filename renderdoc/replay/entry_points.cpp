@@ -254,6 +254,11 @@ extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_SetColors(FloatVector darkC
 
 extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_SetDebugLogFile(const rdcstr &log)
 {
+#if ENABLED(STRIP_LOG)
+  // logging is compiled out in this build - the function stays in the ABI so
+  // that callers keep linking, but it does nothing.
+  (void)log;
+#else
   if(!log.empty())
   {
     RDCLOGFILE(log.c_str());
@@ -261,12 +266,20 @@ extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_SetDebugLogFile(const rdcst
     // need to recreate the crash handler to propagate the new log filename.
     RenderDoc::Inst().RecreateCrashHandler();
   }
+#endif
 }
 
 extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_LogMessage(LogType type, const rdcstr &project,
                                                                 const rdcstr &file,
                                                                 unsigned int line, const rdcstr &text)
 {
+#if ENABLED(STRIP_LOG)
+  (void)type;
+  (void)project;
+  (void)file;
+  (void)line;
+  (void)text;
+#else
   rdclog_direct(FILL_AUTO_VALUE, FILL_AUTO_VALUE, type, project.c_str(), file.c_str(), line, "%s",
                 text.c_str());
 
@@ -292,17 +305,27 @@ extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_LogMessage(LogType type, co
 
   if(type == LogType::Fatal)
     RDCDUMP();
+#endif
 }
 
 extern "C" RENDERDOC_API const char *RENDERDOC_CC RENDERDOC_GetLogFile()
 {
+#if ENABLED(STRIP_LOG)
+  return "";
+#else
   return RDCGETLOGFILE();
+#endif
 }
 
 extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_GetLogFileContents(uint64_t offset,
                                                                         rdcstr &logfile)
 {
+#if ENABLED(STRIP_LOG)
+  (void)offset;
+  logfile = rdcstr();
+#else
   logfile = FileIO::logfile_readall(offset, RDCGETLOGFILE());
+#endif
 }
 
 extern "C" RENDERDOC_API void RENDERDOC_CC RENDERDOC_InitialiseReplay(GlobalEnvironment env,

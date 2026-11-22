@@ -1,4 +1,5 @@
-﻿#include <windows.h>
+#include <windows.h>
+#include <tlhelp32.h>
 #include "win32_manualmap.h"
 #include "common/formatting.h"
 #include "core/core.h"
@@ -486,6 +487,248 @@ static bool ApplyRelocations(HANDLE hProcess, uintptr_t remoteImageBase, uintptr
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Run code on an existing thread instead of creating one.
+//
+// Every thread creation is reported to PsSetCreateThreadNotifyRoutine
+// callbacks, which any kernel anti-cheat registers. A new thread whose start
+// address lies in a private, non-image allocation is the textbook signature of
+// an injected payload.
+//
+// So instead we take a thread that is already parked inside ntdll/kernelbase (a
+// wait, or the loader entry of a CREATE_SUSPENDED process), point its
+// instruction pointer at the payload for as long as the payload runs, and put
+// the original context back afterwards. No callback, no extra thread, and
+// nothing left over when we are done.
+//
+// Only compiled in the hardened profile: every caller is inside an
+// RDOC_AC_HARDENED block, so in a normal build this would be dead code and the
+// compiler would (correctly) warn C4505 - which is an error under this repo's
+// TreatWarningAsError.
+// ---------------------------------------------------------------------------
+
+#if defined(RDOC_AC_HARDENED) && ENABLED(RDOC_X64)
+
+struct HijackThread
+{
+  DWORD tid = 0;
+  HANDLE handle = NULL;
+  CONTEXT saved = {};
+};
+
+static bool IsAddressInSystemModule(HANDLE hProcess, uintptr_t addr)
+{
+  const DWORD pid = GetProcessId(hProcess);
+  if(pid == 0)
+    return false;
+
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+  if(snap == INVALID_HANDLE_VALUE)
+    return false;
+
+  bool inside = false;
+
+  MODULEENTRY32W me = {};
+  me.dwSize = sizeof(me);
+
+  if(Module32FirstW(snap, &me))
+  {
+    do
+    {
+      if(_wcsicmp(me.szModule, L"ntdll.dll") && _wcsicmp(me.szModule, L"kernelbase.dll"))
+        continue;
+
+      const uintptr_t lo = (uintptr_t)me.modBaseAddr;
+      const uintptr_t hi = lo + me.modBaseSize;
+
+      if(addr >= lo && addr < hi)
+      {
+        inside = true;
+        break;
+      }
+    } while(Module32NextW(snap, &me));
+  }
+
+  CloseHandle(snap);
+  return inside;
+}
+
+// Suspends the first thread found parked in a system module. Returns false when
+// the target has no such thread - the caller then falls back to creating one.
+static bool SuspendHijackCandidate(HANDLE hProcess, HijackThread &out)
+{
+  const DWORD pid = GetProcessId(hProcess);
+  if(pid == 0)
+    return false;
+
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if(snap == INVALID_HANDLE_VALUE)
+    return false;
+
+  THREADENTRY32 te = {};
+  te.dwSize = sizeof(te);
+
+  bool found = false;
+
+  if(Thread32First(snap, &te))
+  {
+    do
+    {
+      if(te.th32OwnerProcessID != pid)
+        continue;
+
+      HANDLE hThread =
+          OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE,
+                     te.th32ThreadID);
+      if(hThread == NULL)
+        continue;
+
+      if(SuspendThread(hThread) == (DWORD)-1)
+      {
+        CloseHandle(hThread);
+        continue;
+      }
+
+      CONTEXT ctx = {};
+      ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+
+      if(!GetThreadContext(hThread, &ctx) ||
+         !IsAddressInSystemModule(hProcess, (uintptr_t)ctx.Rip))
+      {
+        ResumeThread(hThread);
+        CloseHandle(hThread);
+        continue;
+      }
+
+      out.tid = te.th32ThreadID;
+      out.handle = hThread;
+      out.saved = ctx;
+      found = true;
+      break;
+    } while(Thread32Next(snap, &te));
+  }
+
+  CloseHandle(snap);
+  return found;
+}
+
+// Landing pad for the payload: store the payload's EAX, raise the completion
+// flag, then spin until we suspend the thread again and restore its context.
+// The payload reaches this by returning - its `ret` pops the address we pushed
+// onto the thread's stack.
+static const uint8_t g_hijackEpilogue[] = {
+    // mov rdx, <flag address>   ; patched at runtime
+    0x48, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0,
+    // mov dword ptr [rdx + 4], eax    ; payload's return value
+    0x89, 0x42, 0x04,
+    // mov dword ptr [rdx], 1          ; flag
+    0xC7, 0x02, 0x01, 0x00, 0x00, 0x00,
+    // jmp $
+    0xEB, 0xFE,
+};
+
+// Runs `code` (a position independent stub that ends in `ret`) on an existing
+// thread of the target, with RCX = param. Waits up to timeoutMs for the payload
+// to reach the epilogue, then restores the thread exactly where it was.
+// `result` receives the payload's EAX return value when the caller cares.
+static bool RunOnHijackedThread(HANDLE hProcess, const uint8_t *code, size_t codeSize,
+                                uintptr_t param, DWORD timeoutMs, uint32_t *result = NULL)
+{
+  NtApi &ntapi = NtApi::GetInstance();
+  if(!ntapi.Initialize())
+    return false;
+
+  HijackThread thread;
+  if(!SuspendHijackCandidate(hProcess, thread))
+    return false;
+
+  // one allocation holds the payload, the flag and the epilogue
+  const size_t flagOffset = (codeSize + 0xF) & ~(size_t)0xF;
+  const size_t epilogueOffset = flagOffset + 0x10;
+  const size_t totalSize = epilogueOffset + sizeof(g_hijackEpilogue) + 0x10;
+
+  PVOID remote = NULL;
+  SIZE_T regionSize = totalSize;
+  NTSTATUS status = ntapi.AllocateVirtualMemory(hProcess, &remote, 0, &regionSize,
+                                                MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  if(!NT_SUCCESS(status) || !remote)
+  {
+    ResumeThread(thread.handle);
+    CloseHandle(thread.handle);
+    return false;
+  }
+
+  const uintptr_t base = (uintptr_t)remote;
+  const uintptr_t flagAddr = base + flagOffset;
+  const uintptr_t epilogueAddr = base + epilogueOffset;
+
+  bool ok = false;
+
+  std::vector<uint8_t> blob(totalSize, 0);
+  memcpy(&blob[0], code, codeSize);
+
+  uint8_t epilogue[sizeof(g_hijackEpilogue)];
+  memcpy(epilogue, g_hijackEpilogue, sizeof(epilogue));
+  const uint64_t flagValue = (uint64_t)flagAddr;
+  memcpy(&epilogue[2], &flagValue, sizeof(flagValue));
+  memcpy(&blob[epilogueOffset], epilogue, sizeof(epilogue));
+
+  CONTEXT ctx = thread.saved;
+  const uint64_t retAddr = (uint64_t)epilogueAddr;
+  const uintptr_t newRsp = ((uintptr_t)ctx.Rsp - 0x100) & ~(uintptr_t)0xF;
+
+  if(WriteRemoteMem(hProcess, base, blob.data(), blob.size()) &&
+     WriteRemoteMem(hProcess, newRsp, &retAddr, sizeof(retAddr)))
+  {
+    ctx.Rip = (DWORD64)base;
+    ctx.Rsp = (DWORD64)newRsp;
+    ctx.Rcx = (DWORD64)param;
+
+    if(SetThreadContext(thread.handle, &ctx))
+    {
+      ResumeThread(thread.handle);
+
+      for(DWORD waited = 0; waited < timeoutMs; waited += 5)
+      {
+        struct
+        {
+          uint32_t flag;
+          uint32_t value;
+        } state = {0, 0};
+
+        if(ReadRemoteMem(hProcess, flagAddr, &state, sizeof(state)) && state.flag == 1)
+        {
+          if(result)
+            *result = state.value;
+
+          ok = true;
+          break;
+        }
+
+        Sleep(5);
+      }
+
+      // put the thread back exactly where it was, whether or not it finished
+      if(SuspendThread(thread.handle) != (DWORD)-1)
+      {
+        SetThreadContext(thread.handle, &thread.saved);
+        ResumeThread(thread.handle);
+      }
+    }
+  }
+
+  PVOID tmp = remote;
+  SIZE_T tmpSize = 0;
+  ntapi.FreeVirtualMemory(hProcess, &tmp, &tmpSize, MEM_RELEASE);
+
+  CloseHandle(thread.handle);
+
+  (void)thread.tid;
+  return ok;
+}
+
+#endif    // RDOC_AC_HARDENED && RDOC_X64
+
 static bool CallDllMainRemote(HANDLE hProcess, uintptr_t remoteImageBase, uint32_t entryPointRVA)
 {
   NtApi &ntapi = NtApi::GetInstance();
@@ -515,6 +758,26 @@ static bool CallDllMainRemote(HANDLE hProcess, uintptr_t remoteImageBase, uint32
     ntapi.FreeVirtualMemory(hProcess, &tmp, &tmpSize, MEM_RELEASE);
     return false;
   }
+
+#if defined(RDOC_AC_HARDENED) && ENABLED(RDOC_X64)
+  // Hardened build: run DllMain on a thread that already exists, so no thread
+  // creation callback fires and no new thread with an unbacked start address
+  // appears in the process.
+  {
+    uint32_t dllMainResult = 0;
+
+    if(RunOnHijackedThread(hProcess, g_DllMainShellcode, sizeof(g_DllMainShellcode),
+                           (uintptr_t)remoteCtx, 15000, &dllMainResult))
+    {
+      PVOID tmp = remoteCtx;
+      SIZE_T tmpSize = 0;
+      ntapi.FreeVirtualMemory(hProcess, &tmp, &tmpSize, MEM_RELEASE);
+      return dllMainResult != 0;
+    }
+
+    RDCDEBUG("manual map: no hijackable thread, falling back to thread creation");
+  }
+#endif
 
   SIZE_T shellcodeSize = sizeof(g_DllMainShellcode);
   PVOID remoteShellcode = NULL;
@@ -723,6 +986,43 @@ uintptr_t ManualMapDLL(HANDLE hProcess, const std::vector<uint8_t> &dllImage,
             if(remoteTlsCtx)
             {
               ntapi.WriteVirtualMemory(hProcess, remoteTlsCtx, &tlsCtx, sizeof(tlsCtx), NULL);
+
+#if defined(RDOC_AC_HARDENED)
+              // Hardened build: synthesise a stub that calls the callback with
+              // (hinstDLL, DLL_PROCESS_ATTACH, NULL) and run it on a thread that
+              // already exists, instead of creating one per callback.
+              uint8_t stub[32] = {};
+              size_t n = 0;
+
+              const uint64_t imageBase = (uint64_t)remoteImageBase;
+              const uint64_t callback = (uint64_t)cbAddr;
+
+              stub[n++] = 0x48;    // mov rcx, imageBase
+              stub[n++] = 0xB9;
+              memcpy(stub + n, &imageBase, sizeof(imageBase));
+              n += sizeof(imageBase);
+
+              stub[n++] = 0xBA;    // mov edx, 1
+              stub[n++] = 0x01;
+              stub[n++] = 0x00;
+              stub[n++] = 0x00;
+              stub[n++] = 0x00;
+
+              stub[n++] = 0x45;    // xor r8d, r8d
+              stub[n++] = 0x33;
+              stub[n++] = 0xC0;
+
+              stub[n++] = 0x48;    // mov rax, callback
+              stub[n++] = 0xB8;
+              memcpy(stub + n, &callback, sizeof(callback));
+              n += sizeof(callback);
+
+              stub[n++] = 0xFF;    // call rax
+              stub[n++] = 0xD0;
+              stub[n++] = 0xC3;    // ret
+
+              RunOnHijackedThread(hProcess, stub, n, 0, 10000);
+#else
               HANDLE hTlsThread = NULL;
               ntapi.CreateThreadEx(&hTlsThread, THREAD_ALL_ACCESS, NULL, hProcess,
                                    (PVOID)((uintptr_t)cbAddr),
@@ -732,6 +1032,8 @@ uintptr_t ManualMapDLL(HANDLE hProcess, const std::vector<uint8_t> &dllImage,
                 WaitForSingleObject(hTlsThread, INFINITE);
                 CloseHandle(hTlsThread);
               }
+#endif
+
               PVOID tmp = remoteTlsCtx;
               SIZE_T tmpSize = 0;
               ntapi.FreeVirtualMemory(hProcess, &tmp, &tmpSize, MEM_RELEASE);
@@ -830,6 +1132,14 @@ static void RunRemoteShellcode(HANDLE hProcess, const uint8_t *shellcode, size_t
   if(!ntapi.Initialize())
     return;
 
+#if defined(RDOC_AC_HARDENED) && ENABLED(RDOC_X64)
+  // Hardened build: ride an existing thread when possible.
+  if(RunOnHijackedThread(hProcess, shellcode, shellcodeSize, parameter, 10000))
+    return;
+
+  RDCDEBUG("remote shellcode: no hijackable thread, falling back to thread creation");
+#endif
+
   PVOID remoteCode = NULL;
   SIZE_T regionSize = shellcodeSize;
   NTSTATUS status = ntapi.AllocateVirtualMemory(hProcess, &remoteCode, 0, &regionSize,
@@ -918,9 +1228,11 @@ rdcpair<RDResult, uint32_t> Process::ManualMapInjectIntoProcess(
     InjectFunctionCall(hProcess, remoteBase, "INTERNAL_SetCaptureFile",
                        (void *)capturefile.c_str(), capturefile.size() + 1);
 
+#if !ENABLED(STRIP_LOG)
   rdcstr debugLogfile = RDCGETLOGFILE();
   InjectFunctionCall(hProcess, remoteBase, "INTERNAL_SetDebugLogFile",
                      (void *)debugLogfile.c_str(), debugLogfile.size() + 1);
+#endif
 
   InjectFunctionCall(hProcess, remoteBase, "INTERNAL_SetCaptureOptions",
                      (CaptureOptions *)&opts, sizeof(CaptureOptions));

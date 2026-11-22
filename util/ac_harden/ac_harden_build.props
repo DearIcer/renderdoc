@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Brand + AC-hardening BUILD SETTINGS.
+
+    Imported LAST in every project, so it is self-contained: it re-derives the
+    defines itself rather than relying on the early ac_harden.props import
+    (only the three shipping projects import that one, for RDOC_BASE_NAME).
+
+    NOTE: binary renaming is NOT done here. $(TargetName) has to be set before
+    Microsoft.CppBuild.targets is imported, otherwise MSBuild computes
+    TargetPath from the old name and warns MSB8012. The three shipping projects
+    set RD_TARGET_NAME / TargetName themselves, right before the early
+    ac_harden.props import.
+  -->
+
+  <PropertyGroup Condition="'$(RDOC_AC)' == '1'">
+    <RD_AC_DEFINES>RDOC_AC_HARDENED=1</RD_AC_DEFINES>
+
+    <!-- RD_BRAND_NAME is only defined when the caller asked for a rename;
+         otherwise common/brand.h falls back to 'rdhelper', which is the real
+         file name in an un-renamed build. -->
+    <RD_AC_DEFINES Condition="'$(RD_BRAND)' != ''">$(RD_AC_DEFINES);RD_BRAND_NAME=$(RD_BRAND);RD_BRAND_ALLOW_NET=0</RD_AC_DEFINES>
+    <RD_AC_DEFINES Condition="'$(RD_BRAND)' == ''">$(RD_AC_DEFINES);RD_BRAND_ALLOW_NET=0</RD_AC_DEFINES>
+  </PropertyGroup>
+
+  <!-- rebuilt for a hostile process: no PDB, no assert strings, no debug paths -->
+  <ItemDefinitionGroup Condition="'$(RDOC_AC)' == '1'">
+    <ClCompile>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);$(RD_AC_DEFINES)</PreprocessorDefinitions>
+      <DebugInformationFormat>None</DebugInformationFormat>
+      <!--
+        Both warnings come out of code this fork did not write, and only on the
+        newer toolsets:
+          C4834 - 3rdparty/half/half.hpp, long double instantiation (MSVC 14.5x)
+          C4189 - shaders/controlflow.cpp unused local (MSVC 14.4x+)
+        The repo compiles with TreatWarningAsError, so without these the
+        hardened build cannot link. Suppressing them here keeps the rest of the
+        build's warnings intact.
+      -->
+      <AdditionalOptions>/wd4834 /wd4189 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Brand + AC-hardening PROPERTIES.
+
+    This file must be imported EARLY - right after Microsoft.Cpp.props and before
+    the project's own ItemDefinitionGroups - because $(RD_BASE_NAME) is consumed
+    by the RDOC_BASE_NAME preprocessor define that those groups set up.
+
+    Nothing changes unless you opt in on the command line:
+
+      # normal build, unchanged behaviour
+      msbuild renderdoc.sln /p:Configuration=Release /p:Platform=x64
+
+      # hardened + rebranded build
+      msbuild renderdoc.sln /p:Configuration=Release /p:Platform=x64 ^
+          /p:RDOC_AC=1 /p:RD_BRAND=syshelper
+
+    RD_BRAND renames the produced binaries (and every internal path string that
+    is derived from RDOC_BASE_NAME). RDOC_AC=1 turns on the hardening switches
+    consumed by the sources (RDOC_AC_HARDENED).
+  -->
+
+  <PropertyGroup>
+    <!-- did the caller ask for a rename? -->
+    <RD_RENAME Condition="'$(RD_BRAND)' != ''">1</RD_RENAME>
+    <RD_RENAME Condition="'$(RD_RENAME)' == ''">0</RD_RENAME>
+
+    <RDOC_AC Condition="'$(RDOC_AC)' == ''">0</RDOC_AC>
+
+    <!-- brand defaults to the project name, i.e. exactly today's filenames -->
+    <RD_BRAND Condition="'$(RD_BRAND)' == ''">$(ProjectName)</RD_BRAND>
+
+    <!-- base name of the capture DLL; RDOC_BASE_NAME must match the file name -->
+    <RD_DLL_BASE Condition="'$(RD_DLL_BASE)' == ''">$(RD_BRAND)</RD_DLL_BASE>
+
+    <!--
+      NOTE: RD_TARGET_NAME has no default on purpose. RD_BRAND is a global
+      MSBuild property, so it is visible to every project in the solution; a
+      default here would rename every output (breakpad_common.lib, version.lib,
+      ...) and break linking. Only the projects that actually need a new binary
+      name set RD_TARGET_NAME, and everything else keeps its name.
+    -->
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RDOC_AC)' == '1'">
+    <!--
+      RD_BRAND_NAME / RD_BRAND_ALLOW_NET are consumed as bare tokens so they can
+      be stringized (RD_STR) instead of needing escaped quotes in the command
+      line definitions.
+    -->
+    <RD_AC_DEFINES>RDOC_AC_HARDENED=1;RD_BRAND_NAME=$(RD_DLL_BASE);RD_BRAND_ALLOW_NET=0</RD_AC_DEFINES>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RD_AC_DEFINES Condition="'$(RD_AC_DEFINES)' == ''"></RD_AC_DEFINES>
+  </PropertyGroup>
+</Project>

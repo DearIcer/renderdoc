@@ -36,6 +36,7 @@
 #include <QSslSocket>
 #include <QString>
 #include <QUrlQuery>
+#include "Code/Brand.h"
 #include "Code/QRDUtils.h"
 #include "ui_CrashDialog.h"
 
@@ -477,6 +478,15 @@ void CrashDialog::sendReport()
       // can't send report without report.zip
       return;
     }
+  }
+
+  if(!Brand::AllowNetwork())
+  {
+    // Hardened build: never phone home. The report zip is already written next to
+    // the capture, the user can hand it over manually if they want to.
+    ui->progressBar->setValue(0);
+    ui->progressText->setText(tr("Upload disabled in this build.\nReport written to:\n%1").arg(m_ReportPath));
+    return;
   }
 
   QNetworkRequest request(QUrl(lit(BUGREPORT_URL)));

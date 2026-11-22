@@ -1,4 +1,4 @@
-﻿/******************************************************************************
+/******************************************************************************
  * The MIT License (MIT)
  *
  * Copyright (c) 2015-2026 Baldur Karlsson
@@ -46,6 +46,27 @@
 #include "d3d11_proxy64_exports.h"
 #else
 #include "d3d11_proxy32_exports.h"
+#endif
+
+// This DLL is deployed next to the game as d3d11.dll, so every name it looks for
+// at runtime has to follow the build brand: the capture DLL it loads, the config
+// file the deploy script writes next to it. util/ac_harden/ac_harden.props
+// defines RD_BRAND_NAME for hardened builds; without it the historical names are
+// used.
+#ifdef RD_BRAND_NAME
+#define RD_PROXY_STR2(x) #x
+#define RD_PROXY_STR(x) RD_PROXY_STR2(x)
+#define RD_PROXY_WIDEN2(x) L##x
+#define RD_PROXY_WIDEN(x) RD_PROXY_WIDEN2(x)
+#define RD_PROXY_DLL_A RD_PROXY_STR(RD_BRAND_NAME) ".dll"
+#define RD_PROXY_DLL_W RD_PROXY_WIDEN(RD_PROXY_STR(RD_BRAND_NAME)) L".dll"
+#define RD_PROXY_CONFIG_W RD_PROXY_WIDEN(RD_PROXY_STR(RD_BRAND_NAME)) L"_proxy_rdoc_path.txt"
+#define RD_PROXY_ENV_W RD_PROXY_WIDEN(RD_PROXY_STR(RD_BRAND_NAME)) L"_RDOC_PATH"
+#else
+#define RD_PROXY_DLL_A "rdhelper.dll"
+#define RD_PROXY_DLL_W L"rdhelper.dll"
+#define RD_PROXY_CONFIG_W L"rdhelper_proxy_rdoc_path.txt"
+#define RD_PROXY_ENV_W L"rdhelper_RDOC_PATH"
 #endif
 
 extern "C" {
@@ -118,9 +139,14 @@ static PFN_D3D11_CREATE_DEVICE g_RealD3D11CreateDevice = NULL;
 static PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN g_RealD3D11CreateDeviceAndSwapChain = NULL;
 static PFN_D3D11ON12_CREATE_DEVICE g_RealD3D11On12CreateDevice = NULL;
 
+// NOTE: volatile on purpose. This project links with
+// IgnoreAllDefaultLibraries=true (no CRT), and the optimiser in the v143
+// toolset recognises the zeroing loop below and replaces it with a call to
+// memset - which then cannot be resolved. volatile defeats the idiom and keeps
+// the proxy free of any CRT import.
 static void ClearBytes(void *dst, size_t size)
 {
-  unsigned char *p = (unsigned char *)dst;
+  volatile unsigned char *p = (volatile unsigned char *)dst;
   while(size-- > 0)
     *p++ = 0;
 }
@@ -249,7 +275,7 @@ static BOOL ReadRenderDocPathFromConfig(wchar_t *rdocPath, DWORD pathLen)
   while(dirEnd > 0 && configPath[dirEnd - 1] != L'\\')
     dirEnd--;
 
-  lstrcpyW(configPath + dirEnd, L"renderdoc_proxy_rdoc_path.txt");
+  lstrcpyW(configPath + dirEnd, RD_PROXY_CONFIG_W);
 
   HANDLE file = CreateFileW(configPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                             FILE_ATTRIBUTE_NORMAL, NULL);
@@ -304,7 +330,7 @@ static void SetDebugLogFile(HMODULE renderDoc)
   while(dirEnd > 0 && logPath[dirEnd - 1] != L'\\')
     dirEnd--;
 
-  lstrcpyW(logPath + dirEnd, L"d3d11_proxy_renderdoc.log");
+  lstrcpyW(logPath + dirEnd, L"d3d11_proxy.log");
 
   char utf8LogPath[MAX_PATH * 4];
   ClearBytes(utf8LogPath, sizeof(utf8LogPath));
@@ -319,7 +345,7 @@ static BOOL LoadRenderDoc()
 
   // Allow an explicit override. This is useful when the proxy is copied to the
   // game directory but the RenderDoc binaries stay in a build directory.
-  DWORD envLen = GetEnvironmentVariableW(L"RENDERDOC_RDOC_PATH", rdocPath, MAX_PATH);
+  DWORD envLen = GetEnvironmentVariableW(RD_PROXY_ENV_W, rdocPath, MAX_PATH);
   if(envLen > 0 && envLen < MAX_PATH)
   {
     g_RenderDoc = LoadLibraryW(rdocPath);
@@ -353,17 +379,17 @@ static BOOL LoadRenderDoc()
   while(dirEnd > 0 && rdocPath[dirEnd - 1] != L'\\')
     dirEnd--;
 
-  lstrcpyW(rdocPath + dirEnd, L"rdhelper.dll");
+  lstrcpyW(rdocPath + dirEnd, RD_PROXY_DLL_W);
   g_RenderDoc = LoadLibraryW(rdocPath);
   if(g_RenderDoc == NULL)
   {
-    lstrcpyW(rdocPath + dirEnd, L"renderdoc.dll");
+    lstrcpyW(rdocPath + dirEnd, RD_PROXY_DLL_W);
     g_RenderDoc = LoadLibraryW(rdocPath);
   }
 
   if(g_RenderDoc == NULL)
   {
-    DebugLog("d3d11 proxy: failed to load rdhelper.dll/renderdoc.dll from proxy directory\n");
+    DebugLog("d3d11 proxy: failed to load the capture DLL from the proxy directory\n");
     return FALSE;
   }
 
@@ -376,13 +402,13 @@ static void EnsureRenderDocLoaded()
 {
   if(InterlockedCompareExchange(&g_LoadState, 1, 0) == 0)
   {
-    DebugLog("d3d11 proxy: EnsureRenderDocLoaded begin\n");
+    DebugLog("d3d11 proxy: loading capture DLL\n");
     LoadSystemD3D11();
     LoadRenderDoc();
     InterlockedExchange(&g_LoadState, 2);
     if(g_LoadCompleteEvent != NULL)
       SetEvent(g_LoadCompleteEvent);
-    DebugLog("d3d11 proxy: EnsureRenderDocLoaded end\n");
+    DebugLog("d3d11 proxy: capture DLL load done\n");
     return;
   }
 

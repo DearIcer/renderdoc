@@ -663,6 +663,14 @@ void RenderDoc::Initialise()
 
     uint32_t port = RenderDoc_FirstTargetControlPort;
 
+#if RD_AC_PROFILE
+    // Hardened build: never open a listening socket inside the host process. A
+    // TCP listener on a fixed port range is a fingerprint on its own (any
+    // anti-cheat that snapshots the process' sockets sees it immediately), and
+    // captures are triggered by the hotkey or the file trigger instead.
+    Network::Socket *sock = NULL;
+    (void)port;
+#else
     Network::Socket *sock = Network::CreateServerSocket("0.0.0.0", port & 0xffff, 4);
 
     while(sock == NULL)
@@ -676,6 +684,7 @@ void RenderDoc::Initialise()
 
       sock = Network::CreateServerSocket("0.0.0.0", port & 0xffff, 4);
     }
+#endif
 
     if(sock)
     {
@@ -749,7 +758,13 @@ void RenderDoc::Initialise()
 
   ClearTrackedFiles();
 
+#if RD_AC_PROFILE
+  // Hardened build: no crash handler. It spawns a helper process and creates a
+  // named kernel event, both of which are trivial for a ring0 component to spot.
+  m_ExHandler = NULL;
+#else
   RecreateCrashHandler();
+#endif
 
   // begin printing to stdout/stderr after this point, earlier logging is debugging
   // cruft that we don't want cluttering output.
