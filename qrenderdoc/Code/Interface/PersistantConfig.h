@@ -620,10 +620,10 @@ DECLARE_REFLECTION_STRUCT(BugReport);
       "``True`` if global hooking is enabled. Since it has potentially problematic side-effects "  \
       "and is dangerous, it requires explicit opt-in.\n"                                           \
       "\n"                                                                                         \
-      "Defaults to ``False``."                                                                     \
+      "Defaults to ``True``."                                                                      \
       ""                                                                                           \
       ":type: bool");                                                                              \
-  CONFIG_SETTING_VAL(public, bool, bool, AllowGlobalHook, false)                                   \
+  CONFIG_SETTING_VAL(public, bool, bool, AllowGlobalHook, true)                                    \
                                                                                                    \
   DOCUMENT(                                                                                        \
       "``True`` if process injection is enabled. Since it can often break and is almost always "   \

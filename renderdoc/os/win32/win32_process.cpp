@@ -851,7 +851,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
     }
   }
 #else
-  // farm off to alternate bitness renderdoccmd.exe
+  // farm off to alternate bitness rdhelpercmd.exe
 
   // if the target process is 'wow64' that means it's 32-bit.
   capalt = (isWow64 == TRUE);
@@ -869,7 +869,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
 
       renderdocPath[idx] = 0;
 
-      wcscat_s(renderdocPath, L"\\Win32\\Development\\renderdoccmd.exe");
+      wcscat_s(renderdocPath, L"\\Win32\\Development\\rdhelpercmd.exe");
     }
 
     if(!devLocation)
@@ -882,7 +882,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
 
         renderdocPath[idx] = 0;
 
-        wcscat_s(renderdocPath, L"\\Win32\\Release\\renderdoccmd.exe");
+        wcscat_s(renderdocPath, L"\\Win32\\Release\\rdhelpercmd.exe");
       }
     }
 
@@ -897,7 +897,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
         *slash = 0;
 
       // append path
-      wcscat_s(renderdocPath, L"\\x86\\renderdoccmd.exe");
+      wcscat_s(renderdocPath, L"\\x86\\rdhelpercmd.exe");
     }
 #else
     // if it looks like we're in the development environment, look for the alternate bitness in the
@@ -909,7 +909,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
 
       renderdocPath[idx] = 0;
 
-      wcscat_s(renderdocPath, L"\\x64\\Development\\renderdoccmd.exe");
+      wcscat_s(renderdocPath, L"\\x64\\Development\\rdhelpercmd.exe");
     }
 
     if(!devLocation)
@@ -922,7 +922,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
 
         renderdocPath[idx] = 0;
 
-        wcscat_s(renderdocPath, L"\\x64\\Release\\renderdoccmd.exe");
+        wcscat_s(renderdocPath, L"\\x64\\Release\\rdhelpercmd.exe");
       }
     }
 
@@ -942,7 +942,7 @@ rdcpair<RDResult, uint32_t> Process::InjectIntoProcess(uint32_t pid,
         *slash = 0;
 
       // append path
-      wcscat_s(renderdocPath, L"\\renderdoccmd.exe");
+      wcscat_s(renderdocPath, L"\\rdhelpercmd.exe");
     }
 #endif
 
@@ -1631,8 +1631,8 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
 
   renderdocPath = get_dirname(renderdocPath);
 
-  // the native renderdoccmd.exe is always next to the dll. Wow32 will be somewhere else
-  rdcstr cmdpathNative = renderdocPath + "\\renderdoccmd.exe";
+  // the native rdhelpercmd.exe is always next to the dll. Wow32 will be somewhere else
+  rdcstr cmdpathNative = renderdocPath + "\\rdhelpercmd.exe";
   rdcstr cmdpathWow32;
 
   rdcstr shimpathNative = renderdocPath;
@@ -1640,8 +1640,8 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
 
 #if ENABLED(RDOC_X64)
 
-  // native shim is just rdhelpershim64.dll
-  shimpathNative = renderdocPath + "\\rdhelpershim64.dll";
+  // native shim is just renderdocshim64.dll
+  shimpathNative = renderdocPath + "\\renderdocshim64.dll";
 
   // if it looks like we're in the development environment, look for the alternate bitness in the
   // corresponding folder
@@ -1650,7 +1650,7 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
   {
     renderdocPath.erase(devLocation, ~0U);
 
-    shimpathWow32 = renderdocPath + "\\Win32\\Development\\rdhelpershim32.dll";
+    shimpathWow32 = renderdocPath + "\\Win32\\Development\\renderdocshim32.dll";
     cmdpathWow32 = renderdocPath + "\\Win32\\Development\\rdhelpercmd.exe";
   }
   else
@@ -1661,7 +1661,7 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
     {
       renderdocPath.erase(devLocation, ~0U);
 
-      shimpathWow32 = renderdocPath + "\\Win32\\Release\\rdhelpershim32.dll";
+      shimpathWow32 = renderdocPath + "\\Win32\\Release\\renderdocshim32.dll";
       cmdpathWow32 = renderdocPath + "\\Win32\\Release\\rdhelpercmd.exe";
     }
   }
@@ -1669,16 +1669,26 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
   // if we're not in the dev environment, assume it's under a x86\ subfolder
   if(devLocation < 0)
   {
-    shimpathWow32 = renderdocPath + "\\x86\\rdhelpershim32.dll";
+    shimpathWow32 = renderdocPath + "\\x86\\renderdocshim32.dll";
     cmdpathWow32 = renderdocPath + "\\x86\\rdhelpercmd.exe";
   }
 
 #else
 
   // nothing fancy to do here for 32-bit, just point the shim next to our dll.
-  shimpathNative = renderdocPath + "\\rdhelpershim32.dll";
+  shimpathNative = renderdocPath + "\\renderdocshim32.dll";
 
 #endif
+
+  // A flat distribution (all binaries in one folder) may not ship any 32-bit binaries at all.
+  // There is then nothing for the Wow32 hook to load, and trying to launch it would abort the
+  // whole global hook even though the native hook is perfectly fine.
+  if(!cmdpathWow32.empty() && (!FileIO::exists(cmdpathWow32) || !FileIO::exists(shimpathWow32)))
+  {
+    RDCLOG("No 32-bit binaries next to the dll, skipping the Wow32 global hook");
+    cmdpathWow32.clear();
+    shimpathWow32.clear();
+  }
 
   GlobalHookData hookdata;
 
@@ -1775,6 +1785,8 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
 
 // repeat the process for the Wow32 renderdoccmd
 #if ENABLED(RDOC_X64)
+  if(!cmdpathWow32.empty())
+  {
   params = StringFormat::Fmt(
       "\"%s\" globalhook --match \"%s\" --capfile \"%s\" --debuglog \"%s\" --capopts \"%s\"",
       cmdpathWow32.c_str(), pathmatch.c_str(), capturefile.c_str(), debugLogfile.c_str(),
@@ -1831,6 +1843,7 @@ RDResult Process::StartGlobalHook(const rdcstr &pathmatch, const rdcstr &capture
 
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
+  }
 #endif
 
   // set static global pointer with our data, and launch the thread
